@@ -263,4 +263,43 @@ class ParkingServerIntegrationTest {
     //   3. Verify via repository.findById("A-01") that status is still "RESERVED" by "S-1001".
     // Paste and run your AI-generated test method right here!
     // =========================================================================
+    @Test
+    @Order(5)
+    void test05_unauthorizedStudentCannotReleaseOthersSpot() throws Exception {
+        EnhancedClient owner = new EnhancedClient("localhost", TEST_PORT);    // S-1001
+        EnhancedClient intruder = new EnhancedClient("localhost", TEST_PORT); // S-2002
+        try {
+            owner.connect();
+            intruder.connect();
+
+            // 1. S-1001 reserves A-01 with the current version (1) -> OK
+            MessageEnvelope reserveResp = owner.sendRequestSync(
+                    MessageType.RESERVE_SPOT,
+                    new ReserveSpotRequest("A-01", "S-1001", 1),
+                    5
+            );
+            assertEquals(ResponseStatus.OK, reserveResp.getStatus(),
+                    "S-1001 should reserve A-01. Actual error: " + reserveResp.getErrorMessage());
+
+            // 2. S-2002 tries to release a spot it does not own -> NOT_FOUND
+            MessageEnvelope releaseResp = intruder.sendRequestSync(
+                    MessageType.RELEASE_SPOT,
+                    new ReleaseSpotRequest("A-01", "S-2002"),
+                    5
+            );
+            assertEquals(ResponseStatus.NOT_FOUND, releaseResp.getStatus(),
+                    "AUTHORIZATION FLAW! S-2002 must not release a spot reserved by S-1001");
+
+            // 3. Verify directly in MySQL that the reservation is untouched
+            Optional<ParkingSpotDTO> spot = repository.findById("A-01");
+            assertTrue(spot.isPresent(), "A-01 must exist in parking_spots");
+            assertEquals("RESERVED", spot.get().status(), "A-01 must remain RESERVED");
+            assertEquals("S-1001", spot.get().reservedBy(), "A-01 must still belong to S-1001");
+            assertEquals(2, spot.get().version(),
+                    "Version must stay at 2: the rejected release must not modify the row");
+        } finally {
+            owner.disconnect();
+            intruder.disconnect();
+        }
+    }
 }
